@@ -10,7 +10,13 @@ from unittest.mock import MagicMock, patch
 from fastapi.testclient import TestClient
 
 from backend.app import create_app
-from backend.database import GasMonitorDatabase, ThresholdConfig, to_utc_iso, utc_now
+from backend.database import (
+    GasMonitorDatabase,
+    ThresholdConfig,
+    _sanitize_postgres_url,
+    to_utc_iso,
+    utc_now,
+)
 from backend.gemini_agent import (
     GasMonitorGeminiAgent,
     GeminiConfigError,
@@ -263,3 +269,11 @@ def test_device_api_key_enforcement_and_status_storage(tmp_path: Path, monkeypat
         json={"device_id": "esp32-gas-01", "methane": 500, "hydrogen": 600},
     )
     assert auth.status_code == 201
+
+
+def test_postgres_url_sanitization() -> None:
+    raw = "postgres://user:pass@pooler.supabase.com:6543/postgres?sslmode=require&supa=base-pooler.x&pgbouncer=true"
+    cleaned = _sanitize_postgres_url(raw)
+    assert "sslmode=require" in cleaned
+    assert "supa=" not in cleaned
+    assert "pgbouncer=" not in cleaned

@@ -12,6 +12,7 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, Iterator
+from urllib.parse import parse_qsl, urlencode, urlparse, urlunparse
 
 try:
     import psycopg
@@ -102,6 +103,34 @@ def _sanitize_csv_cell(value: Any) -> Any:
     return value
 
 
+def _sanitize_postgres_url(raw_url: str) -> str:
+    """Strip non-libpq query params (e.g. Prisma/Vercel ?supa= or ?pgbouncer=) from Postgres URIs."""
+    parsed = urlparse(raw_url)
+    if not parsed.query:
+        return raw_url
+    ignored_keys = {"supa", "pgbouncer", "connection_limit", "pool_timeout"}
+    kept = [(k, v) for k, v in parse_qsl(parsed.query, keep_blank_values=True) if k.lower() not in ignored_keys]
+    return urlunparse(parsed._replace(query=urlencode(kept)))
+
+
+def _resolve_postgres_url() -> str:
+    """Look up Postgres connection string across common local, Vercel, and Supabase env var names."""
+    candidate_vars = (
+        "DATABASE_URL",
+        "POSTGRES_URL",
+        "POSTGRES_PRISMA_URL",
+        "STORAGE_DATABASE_URL",
+        "STORAGE_POSTGRES_URL",
+        "SUPABASE_DB_URL",
+        "POSTGRES_URL_NON_POOLING",
+    )
+    for var in candidate_vars:
+        val = os.getenv(var, "").strip()
+        if val.startswith(("postgres://", "postgresql://")):
+            return _sanitize_postgres_url(val)
+    return ""
+
+
 class GasMonitorDatabase:
     """Unified repository supporting SQLite (local) and PostgreSQL/Supabase (cloud)."""
 
@@ -113,12 +142,9 @@ class GasMonitorDatabase:
     ) -> None:
         self.thresholds = thresholds or ThresholdConfig.from_env()
         raw_url = (
-            database_url
-            if database_url is not None
-            else (
-                os.getenv("DATABASE_URL", "").strip()
-                or os.getenv("POSTGRES_URL", "").strip()
-            )
+            _sanitize_postgres_url(database_url.strip())
+            if database_url is not None and database_url.strip().startswith(("postgres://", "postgresql://"))
+            else ("" if database_url is not None else _resolve_postgres_url())
         )
         if db_path is not None:
             raw_url = ""
