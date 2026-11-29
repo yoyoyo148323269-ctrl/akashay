@@ -183,6 +183,7 @@ class GasMonitorDatabase:
                 row_factory=dict_row,
                 autocommit=True,
                 connect_timeout=5,
+                prepare_threshold=None,
             )
             try:
                 yield conn
