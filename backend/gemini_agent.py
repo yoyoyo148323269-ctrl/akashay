@@ -25,7 +25,7 @@ PROJECT_ROOT = Path(__file__).resolve().parent.parent
 load_dotenv(dotenv_path=PROJECT_ROOT / "backend" / ".env", override=False)
 load_dotenv(dotenv_path=PROJECT_ROOT / ".env", override=False)
 
-DEFAULT_GEMINI_MODEL = "gemini-2.5-flash"
+DEFAULT_GEMINI_MODEL = "gemini-3.8-flash"
 
 SYSTEM_INSTRUCTION = """You are a Senior Industrial IoT Gas Monitoring Engineer & Research Analyst.
 You monitor and analyze telemetry stored in the local SQLite database for an ESP32 gas monitoring node.
