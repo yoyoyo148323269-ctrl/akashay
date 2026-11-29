@@ -562,6 +562,102 @@
     }
   }
 
+  function appendInlineFormatted(parent, text) {
+    // Tokenize inline `code`, **bold**, *italic* safely with textContent (no innerHTML)
+    const tokenRe = /(`[^`]+`|\*\*[^*]+\*\*|\*[^*]+\*)/g;
+    let lastIndex = 0;
+    let match;
+    while ((match = tokenRe.exec(text)) !== null) {
+      if (match.index > lastIndex) {
+        parent.appendChild(document.createTextNode(text.slice(lastIndex, match.index)));
+      }
+      const token = match[0];
+      let el;
+      if (token.startsWith("`") && token.endsWith("`")) {
+        el = document.createElement("code");
+        el.textContent = token.slice(1, -1);
+      } else if (token.startsWith("**") && token.endsWith("**")) {
+        el = document.createElement("strong");
+        appendInlineFormatted(el, token.slice(2, -2));
+      } else {
+        el = document.createElement("em");
+        appendInlineFormatted(el, token.slice(1, -1));
+      }
+      parent.appendChild(el);
+      lastIndex = tokenRe.lastIndex;
+    }
+    if (lastIndex < text.length) {
+      parent.appendChild(document.createTextNode(text.slice(lastIndex)));
+    }
+  }
+
+  function renderFormattedMarkdown(container, rawText) {
+    container.textContent = "";
+    const lines = String(rawText || "").replace(/\r\n/g, "\n").split("\n");
+    let currentList = null;
+    let currentListTag = null;
+
+    function closeList() {
+      currentList = null;
+      currentListTag = null;
+    }
+
+    lines.forEach((rawLine) => {
+      const line = rawLine.trim();
+      if (!line) {
+        closeList();
+        return;
+      }
+
+      if (/^---+$/.test(line) || /^\*\*\*+$/.test(line)) {
+        closeList();
+        container.appendChild(document.createElement("hr"));
+        return;
+      }
+
+      const headingMatch = line.match(/^(#{1,4})\s+(.+)$/);
+      if (headingMatch) {
+        closeList();
+        const level = Math.min(4, Math.max(2, headingMatch[1].length + 1));
+        const h = document.createElement(`h${level}`);
+        appendInlineFormatted(h, headingMatch[2]);
+        container.appendChild(h);
+        return;
+      }
+
+      const ulMatch = line.match(/^[-*]\s+(.+)$/);
+      if (ulMatch) {
+        if (currentListTag !== "ul") {
+          currentList = document.createElement("ul");
+          currentListTag = "ul";
+          container.appendChild(currentList);
+        }
+        const li = document.createElement("li");
+        appendInlineFormatted(li, ulMatch[1]);
+        currentList.appendChild(li);
+        return;
+      }
+
+      const olMatch = line.match(/^\d+\.\s+(.+)$/);
+      if (olMatch) {
+        if (currentListTag !== "ol") {
+          currentList = document.createElement("ol");
+          currentListTag = "ol";
+          container.appendChild(currentList);
+        }
+        const li = document.createElement("li");
+        appendInlineFormatted(li, olMatch[1]);
+        currentList.appendChild(li);
+        return;
+      }
+
+      closeList();
+      const p = document.createElement("p");
+      appendInlineFormatted(p, line);
+      container.appendChild(p);
+    });
+  }
+
   function appendChatMessage(role, text) {
     const container = $("chat-messages");
     if (!container) return;
@@ -575,7 +671,11 @@
 
     const bodyEl = document.createElement("div");
     bodyEl.className = "chat-body";
-    bodyEl.textContent = text;
+    if (role === "assistant") {
+      renderFormattedMarkdown(bodyEl, text);
+    } else {
+      bodyEl.textContent = text;
+    }
 
     msgEl.appendChild(roleEl);
     msgEl.appendChild(bodyEl);
