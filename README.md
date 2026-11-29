@@ -115,7 +115,7 @@ To use **Google Gemini AI** while staying connected to the ESP32 AP, use one of 
 3. Edit `backend\.env` and set your real key:
    ```env
    GEMINI_API_KEY=your_actual_key_here
-   GEMINI_MODEL=gemini-3.8-flash
+   GEMINI_MODEL=gemini-3.5-flash-lite
    ```
 4. **Security rules:**
    - Never commit `backend/.env` to Git (`.gitignore` excludes it).
@@ -224,7 +224,7 @@ git push -u origin main
 ### B. Configure Vercel Environment Variables
 In your Vercel Project **Settings → Environment Variables**, add:
 - `GEMINI_API_KEY` = your Google Gemini API key
-- `GEMINI_MODEL` = `gemini-3.8-flash`
+- `GEMINI_MODEL` = `gemini-3.5-flash-lite`
 - `DATABASE_URL` = your Supabase PostgreSQL URI (e.g. `postgresql://postgres:YOUR_PASSWORD@db.YOUR_PROJECT.supabase.co:5432/postgres?sslmode=require` or Supabase Session/Transaction Pooler URI)
 - `DEVICE_API_KEY` = a strong random secret string (optional, protects `POST /sensor-data` on the public internet)
 

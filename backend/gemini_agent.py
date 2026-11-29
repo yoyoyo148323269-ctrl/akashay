@@ -25,13 +25,13 @@ PROJECT_ROOT = Path(__file__).resolve().parent.parent
 load_dotenv(dotenv_path=PROJECT_ROOT / "backend" / ".env", override=False)
 load_dotenv(dotenv_path=PROJECT_ROOT / ".env", override=False)
 
-DEFAULT_GEMINI_MODEL = "gemini-3.8-flash"
+DEFAULT_GEMINI_MODEL = "gemini-3.5-flash-lite"
 FALLBACK_GEMINI_MODELS = (
-    "gemini-3.7-flash",
     "gemini-3.5-flash",
-    "gemini-3.5-flash-lite",
+    "gemini-3.7-flash",
+    "gemini-3.8-flash",
 )
-GEMINI_TIMEOUT_MS = 25000
+GEMINI_TIMEOUT_MS = 20000
 
 SYSTEM_INSTRUCTION = """You are a Senior Industrial IoT Gas Monitoring Engineer & Research Analyst.
 You monitor and analyze telemetry stored in the local SQLite database for an ESP32 gas monitoring node.
@@ -264,7 +264,7 @@ def build_telemetry_context(
         "trend_last_1h": trend_1h,
         "trend_last_24h": trend_24h,
         "diagnostics_24h": diagnostics_24h,
-        "sampled_readings_last_24h": _downsample_readings(history_24h, max_points=48),
+        "sampled_readings_last_24h": _downsample_readings(history_24h, max_points=24),
     }
 
 
@@ -348,7 +348,7 @@ class GasMonitorGeminiAgent:
             compare_time_periods,
         ]
 
-    def _invoke_gemini(self, prompt: str, *, max_output_tokens: int = 1200) -> tuple[str, str, dict[str, Any]]:
+    def _invoke_gemini(self, prompt: str, *, max_output_tokens: int = 4096) -> tuple[str, str, dict[str, Any]]:
         if genai is None or types is None:
             raise GeminiConfigError(
                 "google-genai SDK is not installed. Run: pip install google-genai python-dotenv"
@@ -366,17 +366,21 @@ class GasMonitorGeminiAgent:
             offline_timeout_seconds=self.offline_timeout_seconds,
         )
 
+        # Compact JSON keeps prompt concise and minimizes model latency
         full_prompt = (
             "SQLITE TELEMETRY & DIAGNOSTICS SNAPSHOT (JSON):\n"
-            f"{json.dumps(context, indent=2)}\n\n"
+            f"{json.dumps(context, separators=(',', ':'))}\n\n"
             f"{prompt}"
         )
 
         try:
-            client = genai.Client(
-                api_key=api_key,
-                http_options=types.HttpOptions(timeout=GEMINI_TIMEOUT_MS),
+            retry_cls = getattr(types, "HttpRetryOptions", None)
+            http_opts = (
+                types.HttpOptions(timeout=GEMINI_TIMEOUT_MS, retry_options=retry_cls(attempts=1))
+                if retry_cls is not None
+                else types.HttpOptions(timeout=GEMINI_TIMEOUT_MS)
             )
+            client = genai.Client(api_key=api_key, http_options=http_opts)
             config = types.GenerateContentConfig(
                 system_instruction=SYSTEM_INSTRUCTION,
                 tools=self._build_tools(),
@@ -407,7 +411,10 @@ class GasMonitorGeminiAgent:
                 except Exception as exc:
                     err_str = str(exc)
                     last_exc = exc
-                    if "503" in err_str or "UNAVAILABLE" in err_str or "404" in err_str or "NOT_FOUND" in err_str:
+                    if any(
+                        code in err_str
+                        for code in ("503", "504", "404", "UNAVAILABLE", "DEADLINE_EXCEEDED", "NOT_FOUND", "timed out")
+                    ):
                         continue
                     raise
 
@@ -436,7 +443,7 @@ class GasMonitorGeminiAgent:
 
         answer_text, model_name, context = self._invoke_gemini(
             f"USER QUESTION:\n{cleaned}",
-            max_output_tokens=1200,
+            max_output_tokens=4096,
         )
         return {
             "question": cleaned,
@@ -461,7 +468,7 @@ class GasMonitorGeminiAgent:
         )
         report_text, model_name, context = self._invoke_gemini(
             prompt,
-            max_output_tokens=1500,
+            max_output_tokens=4096,
         )
         return {
             "hours": safe_hours,
