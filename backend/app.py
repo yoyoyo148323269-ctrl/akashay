@@ -14,6 +14,7 @@ from typing import Any
 
 from dotenv import load_dotenv
 from fastapi import FastAPI, Header, HTTPException, Query, Request, status
+from fastapi.concurrency import run_in_threadpool
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
 from pydantic import BaseModel, Field, field_validator
@@ -408,7 +409,7 @@ def create_app(
         client_host = request.client.host if request.client else "unknown"
         chat_limiter.check(client_host)
         try:
-            return ai_agent.answer_question(payload.question)
+            return await run_in_threadpool(ai_agent.answer_question, payload.question)
         except GeminiConfigError as exc:
             raise HTTPException(
                 status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
@@ -444,7 +445,7 @@ def create_app(
         client_host = request.client.host if request.client else "unknown"
         chat_limiter.check(client_host)
         try:
-            return ai_agent.generate_research_report(hours=hours)
+            return await run_in_threadpool(ai_agent.generate_research_report, hours)
         except GeminiConfigError as exc:
             raise HTTPException(
                 status_code=status.HTTP_503_SERVICE_UNAVAILABLE,

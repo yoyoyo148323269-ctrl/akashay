@@ -26,6 +26,12 @@ load_dotenv(dotenv_path=PROJECT_ROOT / "backend" / ".env", override=False)
 load_dotenv(dotenv_path=PROJECT_ROOT / ".env", override=False)
 
 DEFAULT_GEMINI_MODEL = "gemini-3.8-flash"
+FALLBACK_GEMINI_MODELS = (
+    "gemini-3.7-flash",
+    "gemini-3.5-flash",
+    "gemini-3.5-flash-lite",
+)
+GEMINI_TIMEOUT_MS = 25000
 
 SYSTEM_INSTRUCTION = """You are a Senior Industrial IoT Gas Monitoring Engineer & Research Analyst.
 You monitor and analyze telemetry stored in the local SQLite database for an ESP32 gas monitoring node.
@@ -367,20 +373,47 @@ class GasMonitorGeminiAgent:
         )
 
         try:
-            client = genai.Client(api_key=api_key)
+            client = genai.Client(
+                api_key=api_key,
+                http_options=types.HttpOptions(timeout=GEMINI_TIMEOUT_MS),
+            )
             config = types.GenerateContentConfig(
                 system_instruction=SYSTEM_INSTRUCTION,
                 tools=self._build_tools(),
                 temperature=0.2,
                 max_output_tokens=max_output_tokens,
             )
-            response = client.models.generate_content(
-                model=model_name,
-                contents=full_prompt,
-                config=config,
-            )
-            answer_text = (response.text or "").strip()
+
+            candidate_models: list[str] = []
+            for m in (model_name, *FALLBACK_GEMINI_MODELS):
+                if m and m not in candidate_models:
+                    candidate_models.append(m)
+
+            last_exc: Exception | None = None
+            answer_text = ""
+            used_model = model_name
+
+            for candidate in candidate_models:
+                try:
+                    response = client.models.generate_content(
+                        model=candidate,
+                        contents=full_prompt,
+                        config=config,
+                    )
+                    answer_text = (response.text or "").strip()
+                    if answer_text:
+                        used_model = candidate
+                        break
+                except Exception as exc:
+                    err_str = str(exc)
+                    last_exc = exc
+                    if "503" in err_str or "UNAVAILABLE" in err_str or "404" in err_str or "NOT_FOUND" in err_str:
+                        continue
+                    raise
+
             if not answer_text:
+                if last_exc is not None:
+                    raise last_exc
                 raise GeminiServiceError("Gemini returned an empty response.")
         except GeminiConfigError:
             raise
@@ -393,7 +426,7 @@ class GasMonitorGeminiAgent:
                 "Verify internet access on the laptop and check your GEMINI_API_KEY / GEMINI_MODEL."
             ) from exc
 
-        return answer_text, model_name, context
+        return answer_text, used_model, context
 
     def answer_question(self, question: str) -> dict[str, Any]:
         """Answer a user question using SQLite tools, diagnostics, and Gemini."""
