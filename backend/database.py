@@ -792,6 +792,12 @@ class GasMonitorDatabase:
             ).fetchall()
 
             alert_summary = {r["severity"]: r["total"] for r in alert_rows}
+            peak_timestamps = {
+                "methane": _peak_ts("methane", "DESC"),
+                "hydrogen": _peak_ts("hydrogen", "DESC"),
+                "temperature": _peak_ts("temperature", "DESC"),
+                "humidity": _peak_ts("humidity", "DESC"),
+            }
 
         def _round_opt(val: Any, digits: int = 2) -> float | None:
             return round(float(val), digits) if val is not None else None
@@ -804,28 +810,28 @@ class GasMonitorDatabase:
                 "min": agg["min_methane"],
                 "max": agg["max_methane"],
                 "avg": _round_opt(agg["avg_methane"], 1),
-                "max_timestamp": _peak_ts("methane", "DESC"),
+                "max_timestamp": peak_timestamps["methane"],
                 "unit": "raw_adc",
             },
             "hydrogen": {
                 "min": agg["min_hydrogen"],
                 "max": agg["max_hydrogen"],
                 "avg": _round_opt(agg["avg_hydrogen"], 1),
-                "max_timestamp": _peak_ts("hydrogen", "DESC"),
+                "max_timestamp": peak_timestamps["hydrogen"],
                 "unit": "raw_adc",
             },
             "temperature": {
                 "min": _round_opt(agg["min_temperature"], 1),
                 "max": _round_opt(agg["max_temperature"], 1),
                 "avg": _round_opt(agg["avg_temperature"], 2),
-                "max_timestamp": _peak_ts("temperature", "DESC"),
+                "max_timestamp": peak_timestamps["temperature"],
                 "unit": "celsius",
             },
             "humidity": {
                 "min": _round_opt(agg["min_humidity"], 1),
                 "max": _round_opt(agg["max_humidity"], 1),
                 "avg": _round_opt(agg["avg_humidity"], 2),
-                "max_timestamp": _peak_ts("humidity", "DESC"),
+                "max_timestamp": peak_timestamps["humidity"],
                 "unit": "percent",
             },
             "alert_summary": alert_summary,
