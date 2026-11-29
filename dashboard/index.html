@@ -1,0 +1,343 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>IoT Smart Gas Monitoring Dashboard</title>
+  <link rel="stylesheet" href="/style.css" />
+  <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.4/dist/chart.umd.min.js" defer></script>
+  <script src="/script.js" defer></script>
+</head>
+<body>
+  <div class="app-shell">
+    <!-- SECTION A: HEADER -->
+    <header class="topbar">
+      <div class="topbar-brand">
+        <div class="brand-badge">ESP32 + SQLite + Gemini</div>
+        <h1>IoT Smart Gas Monitoring System</h1>
+        <p class="subtitle">Real-time CH4, H2, Temperature &amp; Humidity Telemetry</p>
+      </div>
+
+      <div class="topbar-status">
+        <div class="status-pill-group">
+          <div class="status-item">
+            <span class="status-label">ESP32 Link</span>
+            <span id="esp32-status-badge" class="badge badge-neutral">WAITING</span>
+          </div>
+          <div class="status-item">
+            <span class="status-label">System Status</span>
+            <span id="system-status-badge" class="badge badge-neutral">NO_DATA</span>
+          </div>
+          <div class="status-item">
+            <span class="status-label">Last Received (UTC)</span>
+            <span id="last-received-ts" class="mono-value">--</span>
+          </div>
+        </div>
+      </div>
+    </header>
+
+    <main class="main-content">
+      <!-- SECTION B: LIVE SENSOR CARDS -->
+      <section aria-labelledby="live-sensors-heading" class="section-block">
+        <div class="section-header">
+          <div>
+            <h2 id="live-sensors-heading">Live Sensor Readings</h2>
+            <p class="section-note">
+              Gas values are raw 12-bit ADC counts (0&ndash;4095), not calibrated ppm.
+              Local ESP32 LEDs remain active independently of backend connectivity.
+            </p>
+          </div>
+          <div class="refresh-controls">
+            <label class="toggle-label">
+              <input type="checkbox" id="auto-refresh-toggle" checked />
+              <span>Auto-refresh (2s)</span>
+            </label>
+            <button type="button" id="manual-refresh-btn" class="btn btn-secondary">
+              Refresh Now
+            </button>
+          </div>
+        </div>
+
+        <div class="cards-grid">
+          <article class="sensor-card" id="card-methane">
+            <div class="card-top">
+              <span class="sensor-title">Methane (CH4)</span>
+              <span id="methane-state" class="mini-tag">OK</span>
+            </div>
+            <div class="sensor-value-row">
+              <span id="val-methane" class="sensor-value">--</span>
+              <span class="sensor-unit">raw ADC</span>
+            </div>
+            <div class="progress-track">
+              <div id="bar-methane" class="progress-fill" style="width: 0%"></div>
+            </div>
+            <div class="card-meta">
+              <span>GPIO 34 &bull; Range 0&ndash;4095</span>
+              <span id="meta-methane-thresh">Warn &gt; 2200</span>
+            </div>
+          </article>
+
+          <article class="sensor-card" id="card-hydrogen">
+            <div class="card-top">
+              <span class="sensor-title">Hydrogen (H2)</span>
+              <span id="hydrogen-state" class="mini-tag">OK</span>
+            </div>
+            <div class="sensor-value-row">
+              <span id="val-hydrogen" class="sensor-value">--</span>
+              <span class="sensor-unit">raw ADC</span>
+            </div>
+            <div class="progress-track">
+              <div id="bar-hydrogen" class="progress-fill" style="width: 0%"></div>
+            </div>
+            <div class="card-meta">
+              <span>GPIO 35 &bull; Green LED Trigger</span>
+              <span id="meta-hydrogen-thresh">Warn &gt; 2200</span>
+            </div>
+          </article>
+
+          <article class="sensor-card" id="card-temperature">
+            <div class="card-top">
+              <span class="sensor-title">Temperature</span>
+              <span id="temperature-state" class="mini-tag">OK</span>
+            </div>
+            <div class="sensor-value-row">
+              <span id="val-temperature" class="sensor-value">--</span>
+              <span class="sensor-unit">&deg;C</span>
+            </div>
+            <div class="progress-track">
+              <div id="bar-temperature" class="progress-fill" style="width: 0%"></div>
+            </div>
+            <div class="card-meta">
+              <span>DHT11 GPIO 32 &bull; Red LED Trigger</span>
+              <span id="meta-temp-thresh">Warn &gt; 50.0 &deg;C</span>
+            </div>
+          </article>
+
+          <article class="sensor-card" id="card-humidity">
+            <div class="card-top">
+              <span class="sensor-title">Humidity</span>
+              <span id="humidity-state" class="mini-tag">OK</span>
+            </div>
+            <div class="sensor-value-row">
+              <span id="val-humidity" class="sensor-value">--</span>
+              <span class="sensor-unit">%</span>
+            </div>
+            <div class="progress-track">
+              <div id="bar-humidity" class="progress-fill" style="width: 0%"></div>
+            </div>
+            <div class="card-meta">
+              <span>DHT11 GPIO 32</span>
+              <span>Range 0&ndash;100%</span>
+            </div>
+          </article>
+        </div>
+      </section>
+
+      <!-- SECTION C: HISTORICAL GRAPHS -->
+      <section aria-labelledby="charts-heading" class="section-block">
+        <div class="section-header">
+          <div>
+            <h2 id="charts-heading">Historical Telemetry Trends</h2>
+            <p id="chart-engine-note" class="section-note">Time-series charts from SQLite history</p>
+          </div>
+          <div class="range-controls" role="group" aria-label="Time Range Selector">
+            <label for="time-range-select" class="sr-only">Time Range</label>
+            <select id="time-range-select" class="select-input">
+              <option value="15m">Last 15 Minutes</option>
+              <option value="1h" selected>Last 1 Hour</option>
+              <option value="6h">Last 6 Hours</option>
+              <option value="24h">Last 24 Hours</option>
+              <option value="7d">Last 7 Days</option>
+              <option value="all">All Stored Data</option>
+            </select>
+          </div>
+        </div>
+
+        <div class="charts-grid">
+          <div class="panel chart-panel">
+            <div class="panel-title-row">
+              <h3>Methane (CH4) vs Time</h3>
+              <span class="unit-pill">Raw ADC</span>
+            </div>
+            <div class="chart-canvas-wrap">
+              <canvas id="chart-methane"></canvas>
+            </div>
+          </div>
+
+          <div class="panel chart-panel">
+            <div class="panel-title-row">
+              <h3>Hydrogen (H2) vs Time</h3>
+              <span class="unit-pill">Raw ADC</span>
+            </div>
+            <div class="chart-canvas-wrap">
+              <canvas id="chart-hydrogen"></canvas>
+            </div>
+          </div>
+
+          <div class="panel chart-panel">
+            <div class="panel-title-row">
+              <h3>Temperature vs Time</h3>
+              <span class="unit-pill">&deg;C</span>
+            </div>
+            <div class="chart-canvas-wrap">
+              <canvas id="chart-temperature"></canvas>
+            </div>
+          </div>
+
+          <div class="panel chart-panel">
+            <div class="panel-title-row">
+              <h3>Humidity vs Time</h3>
+              <span class="unit-pill">% RH</span>
+            </div>
+            <div class="chart-canvas-wrap">
+              <canvas id="chart-humidity"></canvas>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- SECTION D & E: ALERTS + GEMINI AI -->
+      <div class="two-col-layout">
+        <!-- SECTION D: ALERT MANAGEMENT -->
+        <section aria-labelledby="alerts-heading" class="panel section-panel">
+          <div class="panel-title-row">
+            <div>
+              <h2 id="alerts-heading">Alert Management</h2>
+              <p class="section-note">Transition, escalation, and recovery events</p>
+            </div>
+            <span id="active-alerts-count" class="badge badge-neutral">0 Active</span>
+          </div>
+
+          <div class="threshold-strip" id="threshold-strip">
+            <span class="thresh-chip">H2 Warn &gt; 2200 / Crit &ge; 2800 (raw ADC)</span>
+            <span class="thresh-chip">Temp Warn &gt; 50.0 / Crit &ge; 60.0 &deg;C</span>
+            <span class="thresh-chip">CH4 Warn &gt; 2200 / Crit &ge; 2800 (raw ADC)</span>
+          </div>
+
+          <div id="active-alerts-list" class="active-alerts-box">
+            <p class="muted-text">No active threshold breaches.</p>
+          </div>
+
+          <div class="table-wrap">
+            <table class="alerts-table">
+              <thead>
+                <tr>
+                  <th>Time (UTC)</th>
+                  <th>Sensor</th>
+                  <th>Reading / Limit</th>
+                  <th>Severity</th>
+                  <th>Message</th>
+                  <th>Ack</th>
+                </tr>
+              </thead>
+              <tbody id="alerts-table-body">
+                <tr>
+                  <td colspan="6" class="muted-text">Loading alert history...</td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+        </section>
+
+        <!-- SECTION E: GEMINI AI ASSISTANT -->
+        <section aria-labelledby="gemini-heading" class="panel section-panel chat-panel">
+          <div class="panel-title-row">
+            <div>
+              <h2 id="gemini-heading">Gemini AI Telemetry Assistant</h2>
+              <p class="section-note">
+                Read-only analysis grounded in SQLite. Does not control safety hardware.
+              </p>
+            </div>
+            <span id="gemini-status-badge" class="badge badge-neutral">Checking...</span>
+          </div>
+
+          <div class="quick-prompts" id="quick-prompts">
+            <button type="button" class="prompt-chip" data-q="What is the current status of the gas monitoring system?">Current status</button>
+            <button type="button" class="prompt-chip" data-q="What is the highest hydrogen reading today?">Peak H2 today</button>
+            <button type="button" class="prompt-chip" data-q="Show the methane trend over the last 24 hours.">24h CH4 trend</button>
+            <button type="button" class="prompt-chip" data-q="When did the temperature cross its threshold?">Temp crossings</button>
+            <button type="button" class="prompt-chip" data-q="Generate today's monitoring report.">Today's report</button>
+            <button type="button" class="prompt-chip" data-q="Explain the latest alert.">Latest alert</button>
+            <button type="button" class="prompt-chip" data-q="Compare today's readings with yesterday's readings.">Today vs yesterday</button>
+            <button type="button" class="prompt-chip prompt-chip-accent" id="research-report-btn">Run AI Research Report (24h)</button>
+          </div>
+
+          <div class="diagnostics-strip" id="diagnostics-strip">
+            <span class="diag-chip">CH4-H2 Corr: <strong id="diag-corr">--</strong></span>
+            <span class="diag-chip">24h Spikes (H2/CH4): <strong id="diag-spikes">--</strong></span>
+            <span class="diag-chip">DHT11 Dropout: <strong id="diag-dht">--</strong></span>
+          </div>
+
+          <div id="chat-messages" class="chat-messages" aria-live="polite">
+            <div class="chat-msg chat-assistant">
+              <div class="chat-role">Gemini Assistant</div>
+              <div class="chat-body">Ask a question about live readings, trends, alerts, or daily reports stored in SQLite.</div>
+            </div>
+          </div>
+
+          <div id="chat-loading" class="chat-loading hidden">
+            <span class="spinner" aria-hidden="true"></span>
+            <span>Querying SQLite and consulting Gemini...</span>
+          </div>
+
+          <div id="chat-error" class="chat-error hidden" role="alert"></div>
+
+          <form id="chat-form" class="chat-form">
+            <label for="chat-input" class="sr-only">Ask Gemini about gas monitoring data</label>
+            <input
+              id="chat-input"
+              type="text"
+              maxlength="1000"
+              placeholder="Ask e.g. 'What is the highest hydrogen reading today?'"
+              autocomplete="off"
+              required
+            />
+            <button type="submit" id="chat-send-btn" class="btn btn-primary">Ask AI</button>
+          </form>
+        </section>
+      </div>
+
+      <!-- SECTION F: REPORTS & CSV EXPORT -->
+      <section aria-labelledby="reports-heading" class="panel section-panel">
+        <div class="section-header">
+          <div>
+            <h2 id="reports-heading">Daily Reports &amp; Data Export</h2>
+            <p class="section-note">UTC daily statistics, min/max/average summaries, and CSV export</p>
+          </div>
+          <div class="report-actions">
+            <button type="button" id="refresh-report-btn" class="btn btn-secondary">
+              Refresh Summary
+            </button>
+            <a id="csv-export-link" class="btn btn-primary" href="/api/export?range=all">
+              Export CSV
+            </a>
+          </div>
+        </div>
+
+        <div class="report-grid" id="report-grid">
+          <div class="report-card">
+            <div class="report-label">Today's Readings (UTC)</div>
+            <div id="rep-today-count" class="report-big">--</div>
+            <div id="rep-today-alerts" class="report-sub">Alerts: --</div>
+          </div>
+          <div class="report-card">
+            <div class="report-label">CH4 Today (Min / Avg / Max)</div>
+            <div id="rep-ch4-stats" class="report-big">--</div>
+            <div class="report-sub">Raw 12-bit ADC</div>
+          </div>
+          <div class="report-card">
+            <div class="report-label">H2 Today (Min / Avg / Max)</div>
+            <div id="rep-h2-stats" class="report-big">--</div>
+            <div class="report-sub">Raw 12-bit ADC</div>
+          </div>
+          <div class="report-card">
+            <div class="report-label">Temp Today (Min / Avg / Max)</div>
+            <div id="rep-temp-stats" class="report-big">--</div>
+            <div id="rep-hum-stats" class="report-sub">Humidity Avg: --</div>
+          </div>
+        </div>
+      </section>
+    </main>
+  </div>
+</body>
+</html>
