@@ -152,12 +152,11 @@ class GasMonitorDatabase:
 
         self.database_url = raw_url
         self.backend_name = "postgres" if raw_url.startswith(("postgres://", "postgresql://")) else "sqlite"
+        is_vercel = bool(os.getenv("VERCEL") or os.getenv("VERCEL_ENV"))
         # Strictly cap pooled Postgres connections (1 on serverless Vercel, 2 locally)
         # so we never exhaust Supabase pooler limits under concurrent worker threads.
         pool_size = 1 if is_vercel else 2
         self._pg_pool: queue.LifoQueue[Any] = queue.LifoQueue(maxsize=pool_size)
-
-        is_vercel = bool(os.getenv("VERCEL") or os.getenv("VERCEL_ENV"))
         if self.backend_name == "sqlite":
             env_path = os.getenv("DATABASE_PATH", "").strip()
             if db_path is not None:
