@@ -6,6 +6,10 @@
   const POLL_INTERVAL_MS = 2000;
   let refreshTimerId = null;
   let currentRange = "1h";
+  let isRefreshing = false;
+  let lastReadingTs = null;
+  let lastRangeFetched = null;
+  let pollTickCount = 0;
   const charts = {};
 
   const CHART_CONFIGS = [
@@ -470,20 +474,38 @@
     }
   }
 
-  async function refreshDashboard() {
+  async function refreshDashboard(forceFull = false) {
+    if (isRefreshing) return;
+    isRefreshing = true;
     try {
-      const [latestData, historyData, alertData, statusData] = await Promise.all([
-        fetchJson("/api/latest"),
-        fetchJson(`/api/history?range=${encodeURIComponent(currentRange)}&limit=500`),
-        fetchJson("/api/alerts?limit=50"),
-        fetchJson("/api/status"),
-      ]);
+      const latestData = await fetchJson("/api/latest", {}, 8000);
       renderLatest(latestData);
-      renderCharts(historyData);
-      renderAlerts(alertData);
-      renderGeminiStatus(statusData);
+
+      const currentTs = latestData.reading ? latestData.reading.timestamp : null;
+      const rangeChanged = currentRange !== lastRangeFetched;
+      const newReadingArrived = currentTs !== lastReadingTs;
+      pollTickCount += 1;
+
+      if (forceFull || rangeChanged || newReadingArrived || pollTickCount % 3 === 0) {
+        const [historyData, alertData, statusData] = await Promise.all([
+          fetchJson(
+            `/api/history?range=${encodeURIComponent(currentRange)}&limit=500&include_summary=false`,
+            {},
+            12000
+          ),
+          fetchJson("/api/alerts?limit=50", {}, 8000),
+          fetchJson("/api/status", {}, 8000),
+        ]);
+        renderCharts(historyData);
+        renderAlerts(alertData);
+        renderGeminiStatus(statusData);
+        lastReadingTs = currentTs;
+        lastRangeFetched = currentRange;
+      }
     } catch (err) {
       console.error("Dashboard refresh error:", err);
+    } finally {
+      isRefreshing = false;
     }
   }
 
@@ -556,7 +578,7 @@
       await fetchJson(`/api/alerts/${encodeURIComponent(alertId)}/acknowledge`, {
         method: "POST",
       });
-      await refreshDashboard();
+      await refreshDashboard(true);
     } catch (err) {
       console.error("Acknowledge alert error:", err);
     }
@@ -745,7 +767,7 @@
         if (exportLink) {
           exportLink.href = `/api/export?range=${encodeURIComponent(currentRange)}`;
         }
-        refreshDashboard();
+        refreshDashboard(true);
       });
     }
 
@@ -755,7 +777,7 @@
 
     if (manualBtn) {
       manualBtn.addEventListener("click", () => {
-        refreshDashboard();
+        refreshDashboard(true);
         refreshReport();
       });
     }
@@ -791,7 +813,7 @@
 
   document.addEventListener("DOMContentLoaded", () => {
     bindEvents();
-    refreshDashboard();
+    refreshDashboard(true);
     refreshReport();
     setupAutoRefresh();
     setInterval(refreshReport, 15000);

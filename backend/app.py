@@ -207,7 +207,7 @@ def create_app(
 
     # ---------- ESP32 TELEMETRY INGESTION ----------
     @app.post("/sensor-data", status_code=status.HTTP_201_CREATED)
-    async def ingest_sensor_data(
+    def ingest_sensor_data(
         payload: SensorDataPayload,
         x_device_key: str | None = Header(default=None, alias="X-Device-Key"),
     ) -> dict[str, Any]:
@@ -241,7 +241,7 @@ def create_app(
 
     # ---------- DASHBOARD API ENDPOINTS ----------
     @app.get("/api/latest")
-    async def get_latest(device_id: str | None = Query(default=None)) -> dict[str, Any]:
+    def get_latest(device_id: str | None = Query(default=None)) -> dict[str, Any]:
         devices = database.evaluate_offline_devices(offline_timeout_seconds=timeout_sec)
         latest = database.get_latest_reading(device_id=device_id)
         active_alerts = database.get_active_alert_states(device_id=device_id)
@@ -268,11 +268,12 @@ def create_app(
         }
 
     @app.get("/api/history")
-    async def get_history(
+    def get_history(
         range: str = Query(default="1h", pattern="^(15m|1h|6h|24h|7d|all)$"),
         hours: float | None = Query(default=None, gt=0, le=720),
         limit: int = Query(default=500, ge=1, le=5000),
         device_id: str | None = Query(default=None),
+        include_summary: bool = Query(default=True),
     ) -> dict[str, Any]:
         selected_hours = hours if hours is not None else RANGE_TO_HOURS[range]
         readings = database.get_history(
@@ -280,15 +281,17 @@ def create_app(
             limit=limit,
             device_id=device_id,
         )
-        start_iso = (
-            to_utc_iso(utc_now() - timedelta(hours=selected_hours))
-            if selected_hours is not None
-            else None
-        )
-        summary = database.get_period_summary(
-            start_iso=start_iso,
-            device_id=device_id,
-        )
+        summary = None
+        if include_summary:
+            start_iso = (
+                to_utc_iso(utc_now() - timedelta(hours=selected_hours))
+                if selected_hours is not None
+                else None
+            )
+            summary = database.get_period_summary(
+                start_iso=start_iso,
+                device_id=device_id,
+            )
         return {
             "range": range,
             "hours": selected_hours,
@@ -299,7 +302,7 @@ def create_app(
         }
 
     @app.get("/api/alerts")
-    async def get_alerts(
+    def get_alerts(
         limit: int = Query(default=100, ge=1, le=1000),
         active_only: bool = Query(default=False),
         severity: str | None = Query(default=None),
@@ -318,7 +321,7 @@ def create_app(
         }
 
     @app.post("/api/alerts/{alert_id}/acknowledge")
-    async def acknowledge_alert(alert_id: int) -> dict[str, Any]:
+    def acknowledge_alert(alert_id: int) -> dict[str, Any]:
         updated = database.acknowledge_alert(alert_id)
         if updated is None:
             raise HTTPException(
@@ -328,7 +331,7 @@ def create_app(
         return {"status": "ok", "alert": updated}
 
     @app.get("/api/status")
-    async def get_status() -> dict[str, Any]:
+    def get_status() -> dict[str, Any]:
         now_dt = utc_now()
         devices = database.evaluate_offline_devices(
             offline_timeout_seconds=timeout_sec,
@@ -356,7 +359,7 @@ def create_app(
         }
 
     @app.get("/api/reports/summary")
-    async def get_daily_report_summary(
+    def get_daily_report_summary(
         device_id: str | None = Query(default=None),
     ) -> dict[str, Any]:
         now_dt = utc_now()
@@ -427,7 +430,7 @@ def create_app(
             ) from exc
 
     @app.get("/api/diagnostics")
-    async def get_diagnostics(
+    def get_diagnostics(
         hours: float = Query(default=24.0, gt=0, le=720),
         device_id: str | None = Query(default=None),
     ) -> dict[str, Any]:

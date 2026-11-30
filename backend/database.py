@@ -7,6 +7,7 @@ import csv
 import io
 import os
 import sqlite3
+import threading
 from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
@@ -151,6 +152,8 @@ class GasMonitorDatabase:
 
         self.database_url = raw_url
         self.backend_name = "postgres" if raw_url.startswith(("postgres://", "postgresql://")) else "sqlite"
+        self._pg_lock = threading.RLock()
+        self._pg_conn: Any = None
 
         is_vercel = bool(os.getenv("VERCEL") or os.getenv("VERCEL_ENV"))
         if self.backend_name == "sqlite":
@@ -204,17 +207,25 @@ class GasMonitorDatabase:
     def connect(self) -> Iterator[Any]:
         """Open a configured SQLite or PostgreSQL connection."""
         if self.backend_name == "postgres":
-            conn = psycopg.connect(
-                self.database_url,
-                row_factory=dict_row,
-                autocommit=True,
-                connect_timeout=5,
-                prepare_threshold=None,
-            )
-            try:
-                yield conn
-            finally:
-                conn.close()
+            with self._pg_lock:
+                if self._pg_conn is None or self._pg_conn.closed or getattr(self._pg_conn, "broken", False):
+                    self._pg_conn = psycopg.connect(
+                        self.database_url,
+                        row_factory=dict_row,
+                        autocommit=True,
+                        connect_timeout=5,
+                        prepare_threshold=None,
+                    )
+                try:
+                    yield self._pg_conn
+                except Exception:
+                    try:
+                        if self._pg_conn is not None and not self._pg_conn.closed:
+                            self._pg_conn.close()
+                    except Exception:
+                        pass
+                    self._pg_conn = None
+                    raise
         else:
             self.db_path.parent.mkdir(parents=True, exist_ok=True)
             conn = sqlite3.connect(
