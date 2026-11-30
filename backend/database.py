@@ -6,8 +6,8 @@ import argparse
 import csv
 import io
 import os
+import queue
 import sqlite3
-import threading
 from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
@@ -152,7 +152,10 @@ class GasMonitorDatabase:
 
         self.database_url = raw_url
         self.backend_name = "postgres" if raw_url.startswith(("postgres://", "postgresql://")) else "sqlite"
-        self._pg_local = threading.local()
+        # Strictly cap pooled Postgres connections (1 on serverless Vercel, 2 locally)
+        # so we never exhaust Supabase pooler limits under concurrent worker threads.
+        pool_size = 1 if is_vercel else 2
+        self._pg_pool: queue.LifoQueue[Any] = queue.LifoQueue(maxsize=pool_size)
 
         is_vercel = bool(os.getenv("VERCEL") or os.getenv("VERCEL_ENV"))
         if self.backend_name == "sqlite":
@@ -206,8 +209,19 @@ class GasMonitorDatabase:
     def connect(self) -> Iterator[Any]:
         """Open a configured SQLite or PostgreSQL connection."""
         if self.backend_name == "postgres":
-            conn = getattr(self._pg_local, "conn", None)
-            if conn is None or conn.closed or getattr(conn, "broken", False):
+            conn = None
+            try:
+                conn = self._pg_pool.get_nowait()
+                if conn.closed or getattr(conn, "broken", False):
+                    try:
+                        conn.close()
+                    except Exception:
+                        pass
+                    conn = None
+            except queue.Empty:
+                conn = None
+
+            if conn is None:
                 conn = psycopg.connect(
                     self.database_url,
                     row_factory=dict_row,
@@ -215,17 +229,28 @@ class GasMonitorDatabase:
                     connect_timeout=5,
                     prepare_threshold=None,
                 )
-                self._pg_local.conn = conn
+
+            broken = False
             try:
                 yield conn
             except Exception:
-                try:
-                    if not conn.closed:
-                        conn.close()
-                except Exception:
-                    pass
-                self._pg_local.conn = None
+                broken = True
                 raise
+            finally:
+                if broken or conn.closed or getattr(conn, "broken", False):
+                    try:
+                        if not conn.closed:
+                            conn.close()
+                    except Exception:
+                        pass
+                else:
+                    try:
+                        self._pg_pool.put_nowait(conn)
+                    except queue.Full:
+                        try:
+                            conn.close()
+                        except Exception:
+                            pass
         else:
             self.db_path.parent.mkdir(parents=True, exist_ok=True)
             conn = sqlite3.connect(

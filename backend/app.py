@@ -7,6 +7,7 @@ import math
 import os
 import queue
 import re
+import sys
 import threading
 import time
 from collections import defaultdict, deque
@@ -537,4 +538,4 @@ def create_app(
     return app
 
 
-app = create_app()
+app = None if ("pytest" in sys.modules or os.getenv("PYTEST_CURRENT_TEST")) else create_app()
