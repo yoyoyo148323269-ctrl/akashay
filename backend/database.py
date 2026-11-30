@@ -152,8 +152,7 @@ class GasMonitorDatabase:
 
         self.database_url = raw_url
         self.backend_name = "postgres" if raw_url.startswith(("postgres://", "postgresql://")) else "sqlite"
-        self._pg_lock = threading.RLock()
-        self._pg_conn: Any = None
+        self._pg_local = threading.local()
 
         is_vercel = bool(os.getenv("VERCEL") or os.getenv("VERCEL_ENV"))
         if self.backend_name == "sqlite":
@@ -207,25 +206,26 @@ class GasMonitorDatabase:
     def connect(self) -> Iterator[Any]:
         """Open a configured SQLite or PostgreSQL connection."""
         if self.backend_name == "postgres":
-            with self._pg_lock:
-                if self._pg_conn is None or self._pg_conn.closed or getattr(self._pg_conn, "broken", False):
-                    self._pg_conn = psycopg.connect(
-                        self.database_url,
-                        row_factory=dict_row,
-                        autocommit=True,
-                        connect_timeout=5,
-                        prepare_threshold=None,
-                    )
+            conn = getattr(self._pg_local, "conn", None)
+            if conn is None or conn.closed or getattr(conn, "broken", False):
+                conn = psycopg.connect(
+                    self.database_url,
+                    row_factory=dict_row,
+                    autocommit=True,
+                    connect_timeout=5,
+                    prepare_threshold=None,
+                )
+                self._pg_local.conn = conn
+            try:
+                yield conn
+            except Exception:
                 try:
-                    yield self._pg_conn
+                    if not conn.closed:
+                        conn.close()
                 except Exception:
-                    try:
-                        if self._pg_conn is not None and not self._pg_conn.closed:
-                            self._pg_conn.close()
-                    except Exception:
-                        pass
-                    self._pg_conn = None
-                    raise
+                    pass
+                self._pg_local.conn = None
+                raise
         else:
             self.db_path.parent.mkdir(parents=True, exist_ok=True)
             conn = sqlite3.connect(

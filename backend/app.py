@@ -5,7 +5,9 @@ from __future__ import annotations
 import hmac
 import math
 import os
+import queue
 import re
+import threading
 import time
 from collections import defaultdict, deque
 from datetime import datetime, timedelta, timezone
@@ -205,6 +207,27 @@ def create_app(
             content={"detail": "Internal server error."},
         )
 
+    # When running locally against a remote Postgres DB (e.g. Supabase), offload
+    # writes to an ordered background worker so ESP32 HTTPClient never hits read timeouts.
+    use_async_ingest = (
+        database.backend_name == "postgres"
+        and not (os.getenv("VERCEL") or os.getenv("VERCEL_ENV"))
+    )
+    ingest_queue: queue.Queue[dict[str, Any]] | None = queue.Queue(maxsize=1000) if use_async_ingest else None
+
+    if ingest_queue is not None:
+        def _ingest_worker() -> None:
+            while True:
+                item = ingest_queue.get()
+                try:
+                    database.insert_sensor_reading(**item)
+                except Exception as exc:
+                    print(f"[AsyncIngest] Failed to persist reading: {exc}")
+                finally:
+                    ingest_queue.task_done()
+
+        threading.Thread(target=_ingest_worker, name="supabase-ingest-worker", daemon=True).start()
+
     # ---------- ESP32 TELEMETRY INGESTION ----------
     @app.post("/sensor-data", status_code=status.HTTP_201_CREATED)
     def ingest_sensor_data(
@@ -219,6 +242,35 @@ def create_app(
                     status_code=status.HTTP_401_UNAUTHORIZED,
                     detail="Invalid or missing X-Device-Key header.",
                 )
+
+        if ingest_queue is not None:
+            ts = to_utc_iso()
+            reading_kwargs = {
+                "methane": payload.methane,
+                "hydrogen": payload.hydrogen,
+                "temperature": payload.temperature,
+                "humidity": payload.humidity,
+                "device_id": payload.device_id,
+                "timestamp": ts,
+            }
+            try:
+                ingest_queue.put_nowait(reading_kwargs)
+            except queue.Full:
+                raise HTTPException(
+                    status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                    detail="Telemetry write queue is full.",
+                )
+            return {
+                "status": "queued",
+                "reading": reading_kwargs,
+                "alerts_logged": [],
+                "units": {
+                    "methane": "raw_adc",
+                    "hydrogen": "raw_adc",
+                    "temperature": "celsius",
+                    "humidity": "percent",
+                },
+            }
 
         result = database.insert_sensor_reading(
             methane=payload.methane,
